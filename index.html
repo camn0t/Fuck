@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FunctionFire</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mathjs/12.4.0/math.min.js"></script>
+<style>
+  body {
+    margin: 0; min-height: 100vh; background: #23304a;
+    font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    display: flex; flex-direction: column; align-items: center;
+    gap: 14px; padding: 24px 12px; box-sizing: border-box;
+  }
+  .top { width: 100%; max-width: 940px; color: #fbfaf4; }
+  .toprow { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  h1 { margin: 0; font-size: 26px; letter-spacing: 1px; }
+  h1 span { color: #7db8ff; }
+  .stats { font-size: 13px; opacity: 0.85; }
+  .sub { margin: 4px 0 0; font-size: 13px; opacity: 0.75; }
+  .board { width: 100%; max-width: 940px; border-radius: 8px; overflow: hidden; box-shadow: 0 8px 30px rgba(0,0,0,0.4); }
+  canvas { width: 100%; display: block; }
+  .panel { width: 100%; max-width: 940px; background: #fbfaf4; border-radius: 8px; padding: 14px; box-sizing: border-box; }
+  #message { font-size: 13px; color: #23304a; min-height: 18px; margin-bottom: 10px; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .fx { color: #23304a; font-weight: 700; }
+  #expr {
+    flex: 1; min-width: 220px; padding: 10px 12px; font-size: 15px;
+    font-family: inherit; border: 2px solid #23304a; border-radius: 6px;
+    background: #fff; color: #23304a;
+  }
+  #expr:disabled { background: #eee; }
+  button {
+    padding: 10px 18px; font-size: 14px; font-weight: 700; letter-spacing: 1px;
+    font-family: inherit; color: #fff; border: none; border-radius: 6px; cursor: pointer;
+  }
+  #fireBtn { background: #d64545; }
+  #newBtn { background: #5a6578; }
+  button:disabled { background: #9aa3b2; cursor: default; }
+  #error { color: #d64545; font-size: 13px; margin-top: 8px; }
+  .examples { margin-top: 10px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .examples .lbl { font-size: 12px; color: #5a6578; }
+  .ex {
+    font-size: 12px; padding: 3px 8px; border-radius: 4px; cursor: pointer;
+    border: 1px solid #c9c4b4; background: #fff; color: #23304a; font-family: inherit; font-weight: 400; letter-spacing: 0;
+  }
+  #historyLine { margin-top: 8px; font-size: 12px; color: #5a6578; }
+  #endRow { display: none; gap: 12px; align-items: center; flex-wrap: wrap; }
+  #endText { font-size: 16px; font-weight: 700; }
+</style>
+</head>
+<body>
+  <div class="top">
+    <div class="toprow">
+      <h1>FUNCTION<span>FIRE</span></h1>
+      <div class="stats">shots: <span id="shots">0</span> · enemies left: <span id="left">3</span></div>
+    </div>
+    <p class="sub">Your shot follows y = f(x), drawn from your position rightward. Curve around the obstacles and hit the red soldiers — then survive their return fire.</p>
+  </div>
+
+  <div class="board"><canvas id="cv" width="900" height="540"></canvas></div>
+
+  <div class="panel">
+    <div id="message">Type a function f(x) and fire.</div>
+    <div class="row" id="aimRow">
+      <span class="fx">f(x) =</span>
+      <input id="expr" placeholder="e.g. 3sin(x/2) + x/5" autocomplete="off">
+      <button id="fireBtn">FIRE</button>
+      <button id="newBtn">New game</button>
+    </div>
+    <div id="endRow" class="row">
+      <span id="endText"></span>
+      <button id="newBtn2" style="background:#1d4ed8">New game</button>
+    </div>
+    <div id="error"></div>
+    <div class="examples" id="examples"><span class="lbl">try:</span></div>
+    <div id="historyLine"></div>
+  </div>
+
+<script>
+const XMIN=-25, XMAX=25, YMIN=-15, YMAX=15, SOLDIER_R=0.7, STEP=0.045;
+const W=900, H=540;
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+const rand=(a,b)=>a+Math.random()*(b-a);
+const sx=x=>((x-XMIN)/(XMAX-XMIN))*W;
+const sy=y=>H-((y-YMIN)/(YMAX-YMIN))*H;
+
+let level, trails=[], shots=0, phase='aim', history=[];
+
+function makeLevel(){
+  const obstacles=[];
+  const n=4+Math.floor(Math.random()*3);
+  for(let i=0;i<n;i++) obstacles.push({x:rand(-10,10),y:rand(-11,11),r:rand(2,4.5)});
+  const clearOf=(x,y)=>obstacles.every(o=>Math.hypot(x-o.x,y-o.y)>o.r+SOLDIER_R+0.8);
+  const place=(xa,xb)=>{
+    for(let t=0;t<200;t++){const x=rand(xa,xb),y=rand(YMIN+2,YMAX-2);if(clearOf(x,y))return{x,y};}
+    return {x:(xa+xb)/2,y:0};
+  };
+  const player={...place(-22,-13),alive:true};
+  const enemies=[];
+  for(let i=0;i<3;i++){
+    let p,tries=0;
+    do{p=place(12,22);tries++;}while(tries<60&&enemies.some(e=>Math.hypot(e.x-p.x,e.y-p.y)<2.2));
+    enemies.push({...p,alive:true});
+  }
+  return {obstacles,player,enemies};
+}
+
+function simulate(fn,origin,firedByPlayer){
+  const pts=[]; let hit='none', hitIndex=-1;
+  const dir=firedByPlayer?1:-1;
+  let f0; try{f0=fn(0);}catch(e){return{pts,hit,hitIndex};}
+  if(!isFinite(f0)) return{pts,hit,hitIndex};
+  for(let d=0;d<=XMAX-XMIN;d+=STEP){
+    const x=origin.x+dir*d;
+    let v; try{v=fn(dir*d);}catch(e){break;}
+    if(!isFinite(v)) break;
+    const y=origin.y+(v-f0);
+    if(x<XMIN||x>XMAX||y<YMIN-8||y>YMAX+8){pts.push({x,y});break;}
+    pts.push({x,y});
+    if(d>SOLDIER_R*1.6){
+      if(level.obstacles.find(o=>Math.hypot(x-o.x,y-o.y)<=o.r)){hit='obstacle';break;}
+      if(firedByPlayer){
+        const ei=level.enemies.findIndex(e=>e.alive&&Math.hypot(x-e.x,y-e.y)<=SOLDIER_R+0.15);
+        if(ei>=0){hit='enemy';hitIndex=ei;break;}
+      } else if(level.player.alive&&Math.hypot(x-level.player.x,y-level.player.y)<=SOLDIER_R+0.15){
+        hit='player';break;
+      }
+    }
+  }
+  return {pts,hit,hitIndex};
+}
+
+function enemyShot(enemy){
+  const cands=[];
+  const dy=level.player.y-enemy.y, dx=level.player.x-enemy.x;
+  cands.push((dy/dx).toFixed(3)+'*x');
+  for(let i=0;i<10;i++){
+    cands.push(rand(-0.6,0.6).toFixed(3)+'*x^2/10 + '+rand(-1.5,1.5).toFixed(3)+'*x');
+    cands.push(rand(1,6).toFixed(2)+'*sin('+rand(0.2,0.8).toFixed(2)+'*x) + '+rand(-1,1).toFixed(2)+'*x');
+  }
+  let best=null;
+  for(const c of cands){
+    let fn;
+    try{const node=math.compile(c);fn=x=>node.evaluate({x});}catch(e){continue;}
+    const res=simulate(fn,enemy,false);
+    if(!res.pts.length) continue;
+    let dmin=Infinity;
+    for(const p of res.pts) dmin=Math.min(dmin,Math.hypot(p.x-level.player.x,p.y-level.player.y));
+    const score=res.hit==='player'?-1:dmin;
+    if(!best||score<best.score) best={expr:c,res,score};
+  }
+  return best;
+}
+
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#fbfaf4'; ctx.fillRect(0,0,W,H);
+  ctx.lineWidth=1; ctx.strokeStyle='rgba(64,105,166,0.14)';
+  for(let x=Math.ceil(XMIN);x<=XMAX;x++){ctx.beginPath();ctx.moveTo(sx(x),0);ctx.lineTo(sx(x),H);ctx.stroke();}
+  for(let y=Math.ceil(YMIN);y<=YMAX;y++){ctx.beginPath();ctx.moveTo(0,sy(y));ctx.lineTo(W,sy(y));ctx.stroke();}
+  ctx.strokeStyle='rgba(64,105,166,0.28)';
+  for(let x=-25;x<=25;x+=5){ctx.beginPath();ctx.moveTo(sx(x),0);ctx.lineTo(sx(x),H);ctx.stroke();}
+  for(let y=-15;y<=15;y+=5){ctx.beginPath();ctx.moveTo(0,sy(y));ctx.lineTo(W,sy(y));ctx.stroke();}
+  ctx.strokeStyle='rgba(35,48,74,0.55)'; ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.moveTo(sx(0),0);ctx.lineTo(sx(0),H);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(0,sy(0));ctx.lineTo(W,sy(0));ctx.stroke();
+  ctx.fillStyle='rgba(35,48,74,0.5)'; ctx.font='10px ui-monospace, monospace';
+  for(let x=-20;x<=20;x+=5) if(x!==0) ctx.fillText(x,sx(x)+3,sy(0)-4);
+  for(let y=-10;y<=10;y+=5) if(y!==0) ctx.fillText(y,sx(0)+4,sy(y)-3);
+
+  for(const o of level.obstacles){
+    const cx=sx(o.x),cy=sy(o.y),rx=(o.r/(XMAX-XMIN))*W,ry=(o.r/(YMAX-YMIN))*H;
+    ctx.save();
+    ctx.beginPath();ctx.ellipse(cx,cy,rx,ry,0,0,Math.PI*2);
+    ctx.fillStyle='rgba(90,101,120,0.16)';ctx.fill();ctx.clip();
+    ctx.strokeStyle='rgba(90,101,120,0.45)';ctx.lineWidth=1;
+    for(let i=-Math.ceil(rx+ry);i<rx+ry;i+=6){
+      ctx.beginPath();ctx.moveTo(cx+i-ry,cy-ry);ctx.lineTo(cx+i+ry,cy+ry);ctx.stroke();
+    }
+    ctx.restore();
+    ctx.beginPath();ctx.ellipse(cx,cy,rx,ry,0,0,Math.PI*2);
+    ctx.strokeStyle='rgba(90,101,120,0.7)';ctx.lineWidth=1.5;ctx.stroke();
+  }
+
+  for(const t of trails){
+    const n=Math.floor(t.pts.length*t.progress);
+    if(n<2) continue;
+    ctx.beginPath();ctx.moveTo(sx(t.pts[0].x),sy(t.pts[0].y));
+    for(let i=1;i<n;i++) ctx.lineTo(sx(t.pts[i].x),sy(t.pts[i].y));
+    ctx.strokeStyle=t.color;ctx.lineWidth=2.2;ctx.globalAlpha=t.fade??1;ctx.stroke();ctx.globalAlpha=1;
+    if(t.progress<1){
+      const tip=t.pts[n-1];
+      ctx.beginPath();ctx.arc(sx(tip.x),sy(tip.y),4,0,Math.PI*2);ctx.fillStyle=t.color;ctx.fill();
+    }
+  }
+
+  const drawSoldier=(s,color,label)=>{
+    const cx=sx(s.x),cy=sy(s.y),r=(SOLDIER_R/(XMAX-XMIN))*W;
+    ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.fillStyle=color;ctx.fill();
+    ctx.strokeStyle='#23304a';ctx.lineWidth=1.5;ctx.stroke();
+    ctx.fillStyle='#23304a';ctx.font='bold 10px ui-monospace, monospace';ctx.textAlign='center';
+    ctx.fillText(label,cx,cy-r-6);ctx.textAlign='left';
+  };
+  if(level.player.alive) drawSoldier(level.player,'#2f9e6e','YOU');
+  level.enemies.forEach((e,i)=>{if(e.alive)drawSoldier(e,'#d64545','E'+(i+1));});
+  level.enemies.forEach(e=>{
+    if(!e.alive){
+      const cx=sx(e.x),cy=sy(e.y);
+      ctx.strokeStyle='rgba(214,69,69,0.5)';ctx.lineWidth=2.5;
+      ctx.beginPath();ctx.moveTo(cx-8,cy-8);ctx.lineTo(cx+8,cy+8);ctx.stroke();
+      ctx.beginPath();ctx.moveTo(cx+8,cy-8);ctx.lineTo(cx-8,cy+8);ctx.stroke();
+    }
+  });
+}
+
+function animateShot(res,color,done){
+  trails=trails.map(t=>({...t,fade:0.25}));
+  const trail={pts:res.pts,color,progress:0};
+  trails.push(trail);
+  const t0=performance.now();
+  const dur=Math.min(2200,400+res.pts.length*1.6);
+  function tick(now){
+    trail.progress=Math.min(1,(now-t0)/dur);
+    draw();
+    if(trail.progress<1) requestAnimationFrame(tick);
+    else done();
+  }
+  requestAnimationFrame(tick);
+}
+
+// ---- UI ----
+const $=id=>document.getElementById(id);
+const msg=t=>$('message').textContent=t;
+const updateStats=()=>{
+  $('shots').textContent=shots;
+  $('left').textContent=level.enemies.filter(e=>e.alive).length;
+};
+
+function fire(){
+  if(phase!=='aim') return;
+  const expr=$('expr').value.trim();
+  if(!expr) return;
+  let fn;
+  try{
+    const node=math.compile(expr);
+    fn=x=>node.evaluate({x});
+    fn(0.001);
+  }catch(e){
+    $('error').textContent="Couldn't read that function. Try something like 3sin(x/2) or x^2/20.";
+    return;
+  }
+  $('error').textContent='';
+  shots++; history.unshift(expr); history=history.slice(0,6);
+  $('historyLine').textContent='your last shots: '+history.join('  ·  ');
+  setAim(false);
+  phase='animating';
+  msg('Firing f(x) = '+expr);
+  const res=simulate(fn,level.player,true);
+  animateShot(res,'#1d4ed8',()=>{
+    if(res.hit==='enemy'){
+      level.enemies[res.hitIndex].alive=false;
+      updateStats();
+      const remaining=level.enemies.filter(e=>e.alive).length;
+      if(remaining===0){win();return;}
+      msg('Direct hit! '+remaining+' left. Enemy is returning fire…');
+    } else if(res.hit==='obstacle'){
+      msg('Your shot buried itself in an obstacle. Enemy is returning fire…');
+    } else {
+      msg('Missed. Enemy is returning fire…');
+    }
+    enemyTurn();
+  });
+  updateStats();
+}
+
+function enemyTurn(){
+  phase='enemyTurn';
+  const shooters=level.enemies.filter(e=>e.alive);
+  if(!shooters.length){win();return;}
+  const shooter=shooters[Math.floor(Math.random()*shooters.length)];
+  setTimeout(()=>{
+    const best=enemyShot(shooter);
+    if(!best){phase='aim';setAim(true);msg('Enemy fumbled its math. Your turn.');return;}
+    animateShot(best.res,'#d64545',()=>{
+      if(best.res.hit==='player'){
+        level.player.alive=false;
+        lose('You were hit by f(x) = '+best.expr);
+      } else {
+        phase='aim';setAim(true);
+        msg('Enemy fired f(x) = '+best.expr+' and missed. Your turn.');
+      }
+    });
+  },650);
+}
+
+function setAim(on){
+  $('expr').disabled=!on;
+  $('fireBtn').disabled=!on;
+  if(on) $('expr').focus();
+}
+
+function win(){
+  phase='won';
+  $('aimRow').style.display='none';
+  $('endRow').style.display='flex';
+  $('endText').textContent='Victory in '+shots+' shot'+(shots===1?'':'s')+'!';
+  $('endText').style.color='#2f9e6e';
+  msg('Direct hit — all enemies down!');
+  draw();
+}
+function lose(t){
+  phase='lost';
+  $('aimRow').style.display='none';
+  $('endRow').style.display='flex';
+  $('endText').textContent='Defeat.';
+  $('endText').style.color='#d64545';
+  msg(t);
+  draw();
+}
+
+function newGame(){
+  level=makeLevel(); trails=[]; shots=0; history=[]; phase='aim';
+  $('historyLine').textContent=''; $('error').textContent=''; $('expr').value='';
+  $('aimRow').style.display='flex'; $('endRow').style.display='none';
+  setAim(true); updateStats();
+  msg('Fresh plane. Type a function f(x) and fire.');
+  draw();
+}
+
+const EXAMPLES=['0','x','-x/2','sin(x)','3sin(x/2)','x^2/20','5sin(x/3)+x/4','log(x+1)*4'];
+for(const ex of EXAMPLES){
+  const b=document.createElement('button');
+  b.className='ex'; b.textContent=ex;
+  b.onclick=()=>{ if(phase==='aim'){ $('expr').value=ex; $('expr').focus(); } };
+  $('examples').appendChild(b);
+}
+$('fireBtn').onclick=fire;
+$('newBtn').onclick=newGame;
+$('newBtn2').onclick=newGame;
+$('expr').addEventListener('keydown',e=>{if(e.key==='Enter')fire();});
+
+newGame();
+</script>
+</body>
+</html>
